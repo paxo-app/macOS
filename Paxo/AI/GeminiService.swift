@@ -159,6 +159,7 @@ struct GeminiService {
                 case (401, _): throw GeminiError.invalidSession
                 case (429, "daily_limit"), (429, "credits_exhausted"):
                     throw GeminiError.creditsExhausted
+                case (429, "daily_ai_call_cap"): throw GeminiError.dailyCallCapReached
                 case (429, _): throw GeminiError.rateLimited
                 case (502, "incomplete_response"): throw GeminiError.incompleteResponse
                 case (502, "invalid_response"): throw GeminiError.invalidResponse
@@ -227,6 +228,7 @@ enum GeminiError: LocalizedError {
     case badURL
     case emptyResponse
     case creditsExhausted
+    case dailyCallCapReached
     case http(Int, String?)
     case invalidSession
     case incompleteResponse
@@ -245,6 +247,9 @@ enum GeminiError: LocalizedError {
         case .creditsExhausted:
             return
                 "사용할 수 있는 풀이 횟수를 모두 사용했습니다. 풀이권을 충전하거나 무료 풀이 초기화 후 다시 이용해주세요. \(UsagePolicy.dailyResetNotice)"
+        case .dailyCallCapReached:
+            return
+                "오늘 처리할 수 있는 AI 요청이 모두 찼습니다. 남은 풀이 횟수와는 별개이며 이번 요청은 차감되지 않았습니다. 오전 6시(한국 시간) 이후 다시 시도해주세요."
         case .http(let code, let message):
             if let message, !message.isEmpty { return message }
             return "서버 오류가 발생했습니다. (HTTP \(code)) 잠시 후 다시 시도해주세요."

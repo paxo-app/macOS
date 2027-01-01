@@ -192,4 +192,79 @@ test("실제 Redis에서 풀이권 원장과 예약 Lua를 검증한다", {
     assert.equal(response.headers["x-paxo-credit-balance"], "29");
     assert.equal(response.headers["x-paxo-credit-revision"], "2");
   });
+
+  await t.test("동시 AI 호출도 계정·전체 상한을 넘지 않고 막힌 호출은 어느 횟수도 올리지 않는다", async () => {
+    const store = await setup();
+    const day = "2026-11-06";
+    const account = await Promise.all(Array.from({ length: 12 }, () => store.claimAICall("subject", day, { perAccount: 3, total: 5 })));
+    assert.equal(account.filter((result) => result.allowed).length, 3);
+    assert.equal(account.filter((result) => result.reason === "account_cap").length, 9);
+    assert.equal(Number(await command("GET", store.key("ai-calls", "total", day))), 3);
+    const total = await Promise.all(Array.from({ length: 12 }, (_, index) => store.claimAICall(`other-${index}`, day, { perAccount: 3, total: 5 })));
+    assert.equal(total.filter((result) => result.allowed).length, 2);
+    assert.equal(total.filter((result) => result.reason === "total_cap").length, 10);
+    assert.equal(Number(await command("GET", store.key("ai-calls", "total", day))), 5);
+    assert.equal((await store.claimAICall("subject", "2026-11-07", { perAccount: 3, total: 5 })).allowed, true);
+    for (const key of [store.key("ai-calls", "account", "subject", day), store.key("ai-calls", "total", day)]) {
+      assert.ok(await command("TTL", key) > 24 * 60 * 60);
+    }
+  });
+
+  await t.test("상한값이 숫자가 아니면 횟수를 올리지 않고 거절한다", async () => {
+    const store = await setup();
+    for (const limits of [{ perAccount: undefined, total: 5 }, { perAccount: 5, total: undefined }]) {
+      await assert.rejects(store.claimAICall("subject", "2026-11-06", limits));
+    }
+    assert.equal((await store.claimAICall("subject", "2026-11-06", { perAccount: NaN, total: 5 })).allowed, false);
+    assert.equal(await command("GET", store.key("ai-calls", "total", "2026-11-06")), null);
+  });
+
+  await t.test("계정 삭제는 무료 사용량과 계정별 AI 호출 횟수를 함께 지우고 전체 횟수는 유지한다", async () => {
+    const store = await setup();
+    const day = "2026-11-06";
+    const limits = { perAccount: 1, total: 2 };
+    await solve(store, "a", { day });
+    assert.equal((await store.claimAICall("subject", day, limits)).allowed, true);
+    assert.equal((await store.claimAICall("subject", day, limits)).reason, "account_cap");
+    await store.deleteSubject("subject");
+    await store.putAccount("subject", {});
+    assert.equal(await store.getUsage("subject", day), 0);
+    assert.equal((await store.claimAICall("subject", day, limits)).allowed, true);
+    await store.deleteSubject("subject");
+    assert.equal((await store.claimAICall("subject", day, limits)).reason, "total_cap");
+  });
+
+  await t.test("상한에 막힌 요청은 실제 Redis 예약을 해제해 정답과 해설을 다시 요청할 수 있다", async () => {
+    const store = await setup();
+    const token = "s".repeat(43);
+    const now = new Date();
+    const { day } = seoulUsageWindow(now);
+    await store.putSession(hashToken(token), { subject: "subject", tier: "free", storeEnvironment: "Production", expiresAt: new Date(now.getTime() + 60_000).toISOString() });
+    await store.applyPurchase("subject", "purchase", purchase());
+    await command("SET", store.key("usage", "subject", day), 2);
+    const limits = { perAccount: 1, total: 10 };
+    let calls = 0;
+    const handler = createGenerateHandler({ clock: () => now, configLoader: () => baseConfig({ dailyAICallLimits: limits }), storeFactory: () => store,
+      fetcher: async () => {
+        calls += 1;
+        return { status: 200, text: async () => JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "③" }] } }] }) };
+      },
+    });
+    async function send(kind) {
+      const response = createResponse();
+      await handler(appRequest(generateBody(kind), { headers: { authorization: `Bearer ${token}`, "x-paxo-token": "app-token" } }), response);
+      return response;
+    }
+    await command("SET", store.key("ai-calls", "account", "subject", day), 1);
+    for (const [kind, balance] of [["answer", 30], ["explanation", 29]]) {
+      const blocked = await send(kind);
+      assert.equal(blocked.statusCode, 429);
+      assert.equal(JSON.parse(blocked.body).error.code, "daily_ai_call_cap");
+      assert.equal(await store.getCreditBalance("subject"), balance);
+      limits.perAccount += 1;
+      assert.equal((await send(kind)).statusCode, 200);
+      assert.equal(await store.getCreditBalance("subject"), 29);
+    }
+    assert.equal(calls, 2);
+  });
 });

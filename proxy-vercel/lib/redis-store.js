@@ -159,6 +159,21 @@ if redis.call("TTL", KEYS[7]) < tonumber(ARGV[1]) then redis.call("EXPIRE", KEYS
 return {1, math.max(0, tonumber(ARGV[2]) - tonumber(redis.call("GET", KEYS[4]) or "0")), math.max(0, tonumber(redis.call("GET", KEYS[5]) or "0")), tonumber(redis.call("GET", KEYS[6]) or "0")}
 `;
 
+// 하나라도 상한이면 둘 다 올리지 않아야 막힌 요청이 다른 사용자의 전체 몫을 줄이지 않는다.
+const CLAIM_AI_CALL = `
+local accountLimit = tonumber(ARGV[1])
+local totalLimit = tonumber(ARGV[2])
+if not (tonumber(redis.call("GET", KEYS[1]) or "0") < accountLimit) then return {0, "account_cap"} end
+if not (tonumber(redis.call("GET", KEYS[2]) or "0") < totalLimit) then return {0, "total_cap"} end
+redis.call("INCR", KEYS[1])
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[3]))
+redis.call("INCR", KEYS[2])
+redis.call("EXPIRE", KEYS[2], tonumber(ARGV[3]))
+redis.call("SADD", KEYS[3], KEYS[1])
+if redis.call("TTL", KEYS[3]) < tonumber(ARGV[3]) then redis.call("EXPIRE", KEYS[3], tonumber(ARGV[3])) end
+return {1, "ok"}
+`;
+
 class RedisStore {
   constructor(redis, prefix) {
     this.redis = redis;
@@ -174,6 +189,7 @@ class RedisStore {
     this.finalizeAnswerScript = redis.createScript(FINALIZE_ANSWER);
     this.reserveExplanationScript = redis.createScript(RESERVE_EXPLANATION);
     this.finalizeExplanationScript = redis.createScript(FINALIZE_EXPLANATION);
+    this.claimAICallScript = redis.createScript(CLAIM_AI_CALL);
   }
 
   key(...parts) {
@@ -399,6 +415,18 @@ class RedisStore {
 
   async releaseExplanation(subject, solveId) {
     await this.redis.del(this.key("explanation-pending", subject, solveId));
+  }
+
+  async claimAICall(subject, day, limits) {
+    const result = await this.claimAICallScript.exec(
+      [
+        this.key("ai-calls", "account", subject, day),
+        this.key("ai-calls", "total", day),
+        this.key("subject-keys", subject),
+      ],
+      [String(limits.perAccount), String(limits.total), String(STATE_TTL_SECONDS)]
+    );
+    return { allowed: Number(result[0]) === 1, reason: String(result[1]) };
   }
 
   async readJSON(key) {

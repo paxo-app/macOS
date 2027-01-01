@@ -21,6 +21,8 @@ const REQUIRED_KEYS = [
   "APPLE_SIGN_IN_KEY_ID",
   "APPLE_TEAM_ID",
   "APPLE_CLIENT_ID",
+  "DAILY_AI_CALL_LIMIT_PER_ACCOUNT",
+  "DAILY_AI_CALL_LIMIT_TOTAL",
 ];
 
 function loadConfig(env = process.env) {
@@ -84,6 +86,11 @@ function loadConfig(env = process.env) {
     throw new HttpError(503, "server_misconfigured", "service unavailable");
   }
 
+  const dailyAICallLimits = {
+    perAccount: positiveInteger(env.DAILY_AI_CALL_LIMIT_PER_ACCOUNT),
+    total: positiveInteger(env.DAILY_AI_CALL_LIMIT_TOTAL),
+  };
+
   return {
     appAppleId: environment === "PRODUCTION" ? appAppleId : undefined,
     appBundleId: String(env.APP_BUNDLE_ID),
@@ -98,6 +105,7 @@ function loadConfig(env = process.env) {
     appleSignInPrivateKey: normalizePEM(env.APPLE_SIGN_IN_PRIVATE_KEY),
     appleTeamId: String(env.APPLE_TEAM_ID),
     authTokenEncryptionKey: String(env.AUTH_TOKEN_ENCRYPTION_KEY),
+    dailyAICallLimits,
     geminiApiKey: String(env.GEMINI_API_KEY),
     identityHashSecret: String(env.IDENTITY_HASH_SECRET),
     model,
@@ -105,6 +113,16 @@ function loadConfig(env = process.env) {
     redisToken: String(env.UPSTASH_REDIS_REST_TOKEN),
     redisURL: redisURL.toString().replace(/\/$/, ""),
   };
+}
+
+function positiveInteger(value) {
+  const text = String(value);
+  const number = Number(text);
+  // 숫자로 느슨하게 바꾸면 오타가 사실상 무제한 상한이 될 수 있어 형식부터 거절한다.
+  if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(number)) {
+    throw new HttpError(503, "server_misconfigured", "service unavailable");
+  }
+  return number;
 }
 
 function normalizePEM(value) {
