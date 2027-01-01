@@ -9,7 +9,8 @@ Vercel `iad1` 리전에서 Apple 로그인, App Store 구매 검증, 영속 사�
 2. Apple 로그인 결과를 `/session`으로 보내 15분 세션과 30일 갱신 토큰을 받는다.
 3. 앱이 Bearer 세션으로 `/generate`를 호출한다.
 4. 서버가 Redis에서 무료 2회를 먼저 예약하고 소진 후 충전분을 예약한 뒤 Gemini를 호출한다. 무료분은 매일 오전 6시(Asia/Seoul)에 초기화하며 충전분은 만료되지 않는다. 기존 유효 구독에는 기존 하루 100회를 유지한다.
-5. 정답 성공 시에만 사용량을 확정하며 같은 `solveId`의 해설 1회는 추가 차감하지 않는다.
+5. Gemini를 부르기 직전마다 계정별·전체 하루 AI 호출 상한을 확인한다. 재생성도 1회로 세고, 상한에 걸리면 예약을 해제해 차감하지 않는다.
+6. 정답 성공 시에만 사용량을 확정하며 같은 `solveId`의 해설 1회는 추가 차감하지 않는다.
 
 Apple 사용자 식별자는 HMAC 처리하며 Apple 갱신 토큰은 AES-256-GCM으로 암호화한다. 프롬프트,
 이미지, AI 응답과 원본 Apple 식별자는 로그나 Redis에 저장하지 않는다.
@@ -26,6 +27,9 @@ Preview는 Apple 서명이 검증된 Sandbox 거래만 허용한다. Production�
 Production에서 검증하고, TestFlight와 App Review가 사용하는 Apple 서명 Sandbox 거래만 별도
 Sandbox 검증기로 허용한다. 두 환경은 App Store Server API 클라이언트와 거래 바인딩 키를 분리하며,
 지갑·충전 예약·잔액 버전도 환경별로 분리한다. 등록된 번들 ID와 상품 ID가 일치하지 않으면 모두 거절한다.
+
+`DAILY_AI_CALL_LIMIT_PER_ACCOUNT`와 `DAILY_AI_CALL_LIMIT_TOTAL`은 기본값이 없다. 배포 전에 Production과
+Preview에 모두 등록해야 하며, 없거나 1 이상의 정수가 아니면 로그인을 포함한 모든 API가 503을 반환한다.
 
 `APP_STORE_*`는 App Store Connect In-App Purchase API 키이고, `APPLE_SIGN_IN_*`는 Apple
 Developer에서 만든 Sign in with Apple 키다. 두 개인 키는 서로 바꿔 쓰지 않는다.
@@ -77,4 +81,4 @@ npx vercel --prod
 PAXO_REDIS_SERVER=/path/to/redis-server PAXO_REDIS_CLI=/path/to/redis-cli npm test
 ```
 
-중복 충전, 마지막 잔액 동시 예약, 오전 6시 경계, 만료 예약의 늦은 응답, 환불·취소·역순 알림, 환경 분리, 계정 삭제 뒤 거래 재전달을 검증한다.
+중복 충전, 마지막 잔액 동시 예약, 오전 6시 경계, 만료 예약의 늦은 응답, 환불·취소·역순 알림, 환경 분리, 계정 삭제 뒤 거래 재전달, 하루 AI 호출 상한의 동시 요청을 검증한다.

@@ -1,3 +1,4 @@
+import { claimAICall } from "../lib/ai-call-cap.js";
 import { loadConfig, TIER_LIMITS } from "../lib/config.js";
 import { asHttpError, HttpError } from "../lib/errors.js";
 import { RESPONSE_FORMAT, answerContextHeader, generationConfiguration, validateGeneration } from "../lib/generation-contract.js";
@@ -89,6 +90,7 @@ function createGenerateHandler(dependencies = {}) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let upstream;
         parsed.upstream.generationConfig = generationConfiguration(parsed.kind, structured, attempt > 0);
+        await claimAICall(store, session.subject, runtimeConfig.dailyAICallLimits, clock());
         try {
           upstream = await fetcher(`${GEMINI_BASE}/${runtimeConfig.model}:generateContent`, {
             body: JSON.stringify(parsed.upstream),

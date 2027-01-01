@@ -37,6 +37,7 @@ function baseConfig(overrides = {}) {
     appleSignInPrivateKey: "sign-in-private-key",
     appleTeamId: "L3JLLU88WG",
     authTokenEncryptionKey: "a".repeat(64),
+    dailyAICallLimits: { perAccount: 1_000, total: 10_000 },
     geminiApiKey: "gemini-key",
     identityHashSecret: "identity-secret",
     model: "gemini-3.6-flash",
@@ -87,6 +88,7 @@ class MemoryStore {
     this.tiers = new Map();
     this.usage = new Map();
     this.burstAllowed = true;
+    this.aiCalls = new Map();
     this.accounts = new Map();
     this.appTransactions = new Map();
     this.challenges = new Set();
@@ -217,6 +219,18 @@ class MemoryStore {
 
   async checkBurst() {
     return this.burstAllowed;
+  }
+
+  async claimAICall(subject, day, limits) {
+    const accountKey = `account:${subject}:${day}`;
+    const totalKey = `total:${day}`;
+    const account = this.aiCalls.get(accountKey) || 0;
+    const total = this.aiCalls.get(totalKey) || 0;
+    if (!(account < limits.perAccount)) return { allowed: false, reason: "account_cap" };
+    if (!(total < limits.total)) return { allowed: false, reason: "total_cap" };
+    this.aiCalls.set(accountKey, account + 1);
+    this.aiCalls.set(totalKey, total + 1);
+    return { allowed: true, reason: "ok" };
   }
 
   async reserveAnswer(subject, day, solveId, limit, now, environment = "Production") {

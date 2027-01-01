@@ -98,6 +98,41 @@ struct GenerationTransportTests {
             #expect(GenerationURLProtocol.requests.count == 1)
         }
     }
+
+    /// 충전해도 풀리지 않는 상한이므로 결제 화면으로 이어지는 횟수 소진 오류와 섞이면 안 된다.
+    @Test(arguments: [GenerationKind.answer, .explanation])
+    func dailyCallCapIsNotTreatedAsExhaustedCredits(kind: GenerationKind) async throws {
+        let session = GenerationURLProtocol.session(
+            responses: [Data(#"{"error":{"code":"daily_ai_call_cap"}}"#.utf8)], statusCode: 429
+        )
+        defer { session.invalidateAndCancel() }
+        let service = GeminiService(
+            apiKey: "", proxyURL: "https://proxy.example.com", useDirectGemini: false, session: session)
+        let image = Data([0xff, 0xd8, 0xff])
+        do {
+            switch kind {
+            case .answer:
+                _ = try await service.answer(
+                    imageData: image, preset: .general, sessionToken: "test-session", solveID: UUID())
+            case .explanation:
+                _ = try await service.explain(
+                    imageData: image, answer: "③", preset: .general, sessionToken: "test-session", solveID: UUID())
+            }
+            Issue.record("하루 AI 호출 상한 오류가 필요합니다.")
+        } catch GeminiError.dailyCallCapReached {
+            #expect(GenerationURLProtocol.requests.count == 1)
+        }
+    }
+
+    @Test func dailyCallCapNoticeExplainsResetWithoutSellingCredits() throws {
+        let notice = try #require(GeminiError.dailyCallCapReached.errorDescription)
+        #expect(notice.contains("오전 6시(한국 시간)"))
+        #expect(notice.contains("차감되지 않았습니다"))
+        #expect(!notice.contains("충전"))
+        #expect(!notice.contains("풀이권"))
+        #expect(notice != GeminiError.creditsExhausted.errorDescription)
+        #expect(notice != GeminiError.rateLimited.errorDescription)
+    }
 }
 
 private final class GenerationURLProtocol: URLProtocol {

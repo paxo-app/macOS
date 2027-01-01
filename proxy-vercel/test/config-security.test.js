@@ -20,6 +20,8 @@ function configEnv(overrides = {}) {
     APPLE_SIGN_IN_PRIVATE_KEY: "sign-in\\nprivate-key",
     APPLE_TEAM_ID: "L3JLLU88WG",
     AUTH_TOKEN_ENCRYPTION_KEY: "a".repeat(64),
+    DAILY_AI_CALL_LIMIT_PER_ACCOUNT: "2",
+    DAILY_AI_CALL_LIMIT_TOTAL: "3",
     GEMINI_API_KEY: "gemini-key",
     IDENTITY_HASH_SECRET: "i".repeat(32),
     MODEL: "gemini-3.6-flash",
@@ -43,6 +45,19 @@ test("허용되지 않은 모델과 잘못된 Production App Apple ID를 거절�
   assert.throws(() => loadConfig(configEnv({ APP_APPLE_ID: "" })), HttpError);
   assert.throws(() => loadConfig(configEnv({ APP_BUNDLE_ID: "com.example.Other" })), HttpError);
   assert.throws(() => loadConfig(configEnv({ IDENTITY_HASH_SECRET: "short" })), HttpError);
+});
+
+test("하루 AI 호출 상한이 없거나 잘못되면 무제한 대신 fail-closed 한다", () => {
+  assert.deepEqual(loadConfig(configEnv()).dailyAICallLimits, { perAccount: 2, total: 3 });
+  for (const key of ["DAILY_AI_CALL_LIMIT_PER_ACCOUNT", "DAILY_AI_CALL_LIMIT_TOTAL"]) {
+    for (const value of [undefined, "", " ", "0", "-1", "1.5", "1e9", "0x10", "abc", "NaN", "Infinity", "9".repeat(20)]) {
+      assert.throws(() => loadConfig(configEnv({ [key]: value })), (error) => {
+        assert.equal(error.status, 503);
+        assert.equal(error.code, "server_misconfigured");
+        return true;
+      }, `${key}=${value}`);
+    }
+  }
 });
 
 test("Sandbox는 App Apple ID 없이 설정할 수 있다", () => {

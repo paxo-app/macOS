@@ -53,6 +53,7 @@ x-paxo-token:  <공유 시크릿(Shared Secret)>
 * `finishReason: STOP`과 비어 있지 않은 최종 텍스트를 확인한 뒤에만 정답 사용량 또는 해설 완료를 확정한다. 구조화 응답은 유형·선택 번호·필수 해설·모든 비정답 선택지의 이유까지 검증한다.
 * 재생성 후에도 잘리면 502 `incomplete_response`, 형식 검증이 실패하면 502 `invalid_response`로 반환하고 예약을 해제한다. 정답은 차감하지 않고, 해설 실패에는 추가 차감이 없다.
 * 성공 응답은 `x-paxo-tier`, `x-paxo-remaining`, `x-paxo-reset-at`, `x-paxo-credit-balance`, `x-paxo-credit-revision`, `x-paxo-store-environment` 헤더를 포함한다. 잔액과 버전은 성공 확정 Lua에서 함께 반환한다.
+* 계정별 또는 전체 하루 AI 호출 상한에 걸리면 429 `daily_ai_call_cap`으로 거절하고 Gemini를 부르지 않는다. 예약을 해제하므로 풀이 횟수·풀이권을 차감하지 않으며, 막힌 해설도 나중에 다시 요청할 수 있다. 횟수 소진인 429 `daily_limit`과 다르므로 앱은 결제 화면을 열지 않는다. 이 코드를 모르는 구버전 앱은 일반 429 안내("요청이 너무 많습니다. 잠시 후 다시 시도해주세요.")를 보여 준다.
 * Gemini 오류는 502, 타임아웃은 504로 정규화하며 원문 오류는 노출하지 않는다.
 * Redis나 Apple 상태 확인 실패는 503으로 fail-closed 한다.
 * 보안을 위해 업스트림의 상세 에러 본문은 클라이언트에 노출하지 않는다.
@@ -63,6 +64,9 @@ x-paxo-token:  <공유 시크릿(Shared Secret)>
 * `/session/challenge`의 일회용 nonce와 Apple identity token·authorization code로 로그인한다.
 * Apple 사용자 식별자는 HMAC 처리하고, Apple 갱신 토큰은 AES-256-GCM으로 암호화한다.
 * 무료는 하루 2회이며 정답 성공 때만 차감하고 오전 6시(Asia/Seoul)에 초기화한다. 충전 풀이권은 무료분을 먼저 사용한 뒤 차감하며 유효기간과 일일 상한이 없다. 기존 유효 구독의 하루 100회는 계약 기간 동안 유지한다.
+* 비용 보호용 하루 AI 호출 상한은 풀이 횟수와 별개로 무료·풀이권·구독에 모두 적용한다. Gemini를 부르기 직전마다(재생성 포함) `lib/ai-call-cap.js`의 `claimAICall`이 계정별·전체 횟수를 Lua 한 번으로 확인하고 올린다. 새 생성 기능도 반드시 이 함수를 거친다.
+* AI 호출 횟수는 실제로 부른 시각의 `seoulUsageWindow` 날짜에 세어 오전 6시(Asia/Seoul)에 초기화한다. 실패한 호출도 비용이 생길 수 있어 되돌리지 않는다. 횟수를 확인하지 못하면 503으로 fail-closed 한다.
+* 계정 삭제는 무료 사용량과 계정별 AI 호출 횟수를 함께 지운다. 재가입하면 계정별 횟수는 0부터 세지만 전체 횟수는 유지한다.
 * 같은 `solveId`의 해설은 정답 성공 후 한 번만 허용하며 추가 차감하지 않는다. 서버 풀이 상태 TTL은 48시간이며, 저장한 해설을 다시 읽는 것은 API 요청이 아니다.
 * `APP_TOKEN`은 반드시 설정한다. 누락 상태에서 인증을 우회하는 배포는 금지한다.
 * Production과 Preview가 Redis를 공유할 때 `REDIS_KEY_PREFIX`를 각각 `paxo:prod`, `paxo:preview`로 강제한다.
@@ -96,6 +100,10 @@ x-paxo-token:  <공유 시크릿(Shared Secret)>
 | `APPLE_SIGN_IN_PRIVATE_KEY`, `APPLE_SIGN_IN_KEY_ID`, `APPLE_TEAM_ID`, `APPLE_CLIENT_ID` | **필수** | — | Apple 로그인 서버 키 |
 | `IDENTITY_HASH_SECRET` | **필수** | — | Apple 식별자 HMAC 비밀값 |
 | `AUTH_TOKEN_ENCRYPTION_KEY` | **필수** | — | 64자리 hex AES-256 키 |
+| `DAILY_AI_CALL_LIMIT_PER_ACCOUNT` | **필수** | — | 계정별 하루 Gemini 호출 상한. 1 이상의 10진 정수만 허용 |
+| `DAILY_AI_CALL_LIMIT_TOTAL` | **필수** | — | 전체 하루 Gemini 호출 상한. 1 이상의 10진 정수만 허용 |
+
+하루 AI 호출 상한이 없거나 잘못되면 다른 필수 변수와 같이 모든 API가 503 `server_misconfigured`를 반환한다. 실제 값은 공개 저장소에 적지 않는다.
 
 ## 5. 코드 스타일 (Code Convention)
 
