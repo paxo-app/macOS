@@ -173,6 +173,58 @@ struct HistoryManagementTests {
         #expect(try subjects.load(migrating: []).subjects.map(\.id) == [id])
     }
 
+    @Test func reviewSurvivesLateExplanationForAnotherProblem() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(baseURL: directory)
+        var review = SolveResult(preset: .general)
+        review.answer = "첫 정답"
+        review.correctness = .incorrect
+        var other = SolveResult(preset: .general)
+        other.answer = "다른 정답"
+        try store.save([review, other])
+        let state = AppState(historyStore: store, subjectStore: SubjectStore(baseURL: directory))
+        state.loadHistory()
+        #expect(state.showFromHistory(other, presentPanel: false, dismissPanel: false))
+
+        let outcome = try #require(try state.recordReview(.good, for: review.id))
+        #expect(state.current?.id == other.id)
+        state.saveExplanation("늦은 해설", for: other.id, basedOnAnswer: "다른 정답")
+        let saved = try store.load()
+        let item = try #require(saved.first { $0.id == review.id })
+        #expect(item.reviewCount == 1)
+        #expect(item.nextReviewAt == outcome.dueAt)
+        #expect(saved.first { $0.id == other.id }?.explanation == "늦은 해설")
+    }
+
+    @Test func failedReviewCanBeRetriedOnceAndDeletedItemsAreSkipped() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = FailingHistoryFileManager()
+        let store = HistoryStore(baseURL: directory, fileManager: manager)
+        var item = SolveResult(preset: .general)
+        item.answer = "정답"
+        item.correctness = .incorrect
+        try store.save([item])
+        let state = AppState(historyStore: store, subjectStore: SubjectStore(baseURL: directory))
+        state.loadHistory()
+        #expect(state.showFromHistory(item, presentPanel: false, dismissPanel: false))
+
+        manager.failsDirectoryCreation = true
+        #expect(throws: HistoryStorageError.saveFailed) { try state.recordReview(.good, for: item.id) }
+        #expect(state.history.first?.reviewCount == nil)
+        #expect(state.current?.reviewCount == nil)
+        #expect(try store.load().first?.reviewCount == nil)
+
+        manager.failsDirectoryCreation = false
+        _ = try state.recordReview(.good, for: item.id)
+        #expect(state.current?.reviewCount == 1)
+        #expect(try store.load().first?.reviewCount == 1)
+        #expect(state.deleteHistory(item.id))
+        #expect(try state.recordReview(.good, for: item.id) == nil)
+        #expect(try store.load().isEmpty)
+    }
+
     @Test func failedSaveKeepsEditedResultAndRetryPersistsIt() throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

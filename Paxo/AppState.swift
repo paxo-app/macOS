@@ -549,13 +549,18 @@ final class AppState: ObservableObject {
         upsertHistory()
     }
 
+    /// 삭제된 기록만 nil로 건너뛴다. 풀이 중에도 최신 기록에 채점하고, 저장에 실패하면 다시 시도할 수 있게 둔다.
     @discardableResult
-    func recordReview(_ grade: ReviewGrade, for id: UUID) -> ReviewOutcome? {
-        guard !isSolving, !historyLoadFailed, let index = history.firstIndex(where: { $0.id == id })
-        else { return nil }
-        let outcome = history[index].recordReview(grade)
-        if current?.id == id { current = history[index] }
-        persistHistory()
+    func recordReview(_ grade: ReviewGrade, for id: UUID) throws -> ReviewOutcome? {
+        guard !historyLoadFailed else { throw HistoryStorageError.loadFailed }
+        guard let index = history.firstIndex(where: { $0.id == id }) else { return nil }
+
+        var updated = history
+        let outcome = updated[index].recordReview(grade)
+        try historyStore.save(updated)
+        history = updated
+        if current?.id == id { current = updated[index] }
+        finishHistoryPersistence()
         return outcome
     }
 

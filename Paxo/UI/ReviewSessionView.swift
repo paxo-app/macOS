@@ -174,8 +174,14 @@ struct ReviewSessionView: View {
     }
 
     private func grade(_ grade: ReviewGrade, _ item: SolveResult) {
-        // 세션 도중 삭제된 기록은 저장하지 않고 다음 문제로 넘어간다.
-        if let outcome = appState.recordReview(grade, for: item.id) {
+        let saved: ReviewOutcome?
+        do {
+            saved = try appState.recordReview(grade, for: item.id)
+        } catch {
+            lastFeedback = "채점을 저장하지 못했어요. 풀이 기록을 확인한 뒤 다시 시도해 주세요."
+            return
+        }
+        if let outcome = saved {
             if grade != .again { recoveredCount += 1 }
             lastFeedback =
                 outcome.isRetired
