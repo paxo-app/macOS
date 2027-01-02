@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import CoreImage
 
 /// 실제 사용자 자료를 보내지 않고 측정할 수 있도록 직접 작성한 합성 문제를 이미지로 만든다.
 struct CostProblem: Decodable {
@@ -7,6 +8,7 @@ struct CostProblem: Decodable {
     let category: String
     let text: String
     let expectedAnswer: String
+    let variant: String?
 }
 
 enum FixtureRenderError: LocalizedError {
@@ -39,7 +41,7 @@ enum FixtureRenderer {
         paragraph.lineSpacing = 9
         paragraph.paragraphSpacing = 12
         let textAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 30),
+            .font: NSFont.monospacedSystemFont(ofSize: 30, weight: .regular),
             .foregroundColor: NSColor.black,
             .paragraphStyle: paragraph,
         ]
@@ -84,7 +86,7 @@ enum FixtureRenderer {
         context.cgContext.scaleBy(x: scale, y: scale)
         NSColor.white.setFill()
         NSRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight).fill()
-        let title = "측정용 합성 문제 \(index + 1) · \(problem.category)"
+        let title = "평가 이미지 \(index + 1)"
         (title as NSString).draw(
             in: NSRect(
                 x: margin, y: canvasHeight - margin - titleHeight, width: bodyWidth, height: titleHeight
@@ -95,8 +97,22 @@ enum FixtureRenderer {
             with: NSRect(x: margin, y: margin, width: bodyWidth, height: bodyHeight),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
+        context.flushGraphics()
+        guard let source = bitmap.cgImage else { throw FixtureRenderError.bitmapUnavailable }
+        var result = source
+        if problem.variant == "cropped" {
+            let cut = min(pixelHeight - 1, max(0, Int((canvasHeight - margin - bodyHeight + 50) * scale)))
+            guard let crop = source.cropping(to: CGRect(x: 0, y: CGFloat(cut), width: CGFloat(pixelWidth), height: CGFloat(pixelHeight - cut))) else { throw FixtureRenderError.bitmapUnavailable }
+            result = crop
+        } else if problem.variant == "blurred" {
+            let input = CIImage(cgImage: source)
+            let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 20])
+            guard let image = CIContext().createCGImage(blurred, from: input.extent) else { throw FixtureRenderError.bitmapUnavailable }
+            result = image
+        }
+        let outputBitmap = NSBitmapImageRep(cgImage: result)
         // 앱의 캡처 인코딩 조건과 맞춰 이미지 크기가 비용 차이를 만들지 않게 한다.
-        guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) else {
+        guard let jpeg = outputBitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) else {
             throw FixtureRenderError.encodingFailed
         }
         try jpeg.write(to: outputDirectory.appendingPathComponent(problem.id + ".jpg"), options: .atomic)
