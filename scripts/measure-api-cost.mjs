@@ -7,9 +7,9 @@ import { generationConfiguration, validateGeneration } from "../proxy-vercel/lib
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MODEL = "gemini-3.6-flash";
-const INPUT_RATE = 0.75;
-const CACHED_RATE = 0.075;
-const OUTPUT_RATE = 3.75;
+const INPUT_RATE = 1.5;
+const CACHED_RATE = 0.15;
+const OUTPUT_RATE = 7.5;
 
 function option(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -89,7 +89,7 @@ async function main() {
   const key = dryRun ? "" : loadKey();
   const report = { measuredAt: new Date().toISOString(), model: MODEL,
     pricing: { currency: "USD", perMillion: { input: INPUT_RATE, cachedInput: CACHED_RATE, outputAndThinking: OUTPUT_RATE },
-      validThrough: "2026-12-31", source: "https://ai.google.dev/gemini-api/docs/pricing" },
+      validFrom: "2027-01-01", validThrough: null, source: "https://ai.google.dev/gemini-api/docs/pricing" },
     sample: "직접 만든 합성 문제 및 기존 공개 fixture. 실제 사용자 분포를 나타내지 않음.",
     gitRevision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(),
     configuration: { answer: generationConfiguration("answer", true), explanation: generationConfiguration("explanation", true) },
